@@ -1,5 +1,7 @@
 # tactile-infer
 
+[![C++ CI (Release & Sanitizers)](https://github.com/WaddleDeeee/tactile-infer/actions/workflows/ci.yml/badge.svg)](https://github.com/WaddleDeeee/tactile-infer/actions/workflows/ci.yml)
+
 High-throughput, low-latency **C++17 / ONNX Runtime** inference engine for dual-modal **FBG (Fiber Bragg Grating) tactile sensing** signals (static stress + high-frequency vibration).
 
 Designed as a standalone, dependency-light inference service component featuring zero-copy ONNX Runtime tensor binding, cache-friendly per-channel preprocessing, and a custom multi-threaded **Dynamic Batching** scheduler with bounded-queue backpressure, reusable per-worker buffers, and graceful shutdown.
@@ -10,35 +12,7 @@ Designed as a standalone, dependency-light inference service component featuring
 
 ## Architecture
 
-```text
-  Concurrent Producers (e.g., multi-arm FBG streams)
-        │  submit(raw_xs [C*T], raw_xv [C*T*L]) -> std::future<InferResult>
-        ▼
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │                    BatchInferenceServer (C++17)                     │
-  │  • Bounded std::deque (max_queue_size backpressure -> kQueueFull)   │
-  │  • std::mutex + std::condition_variable (head-anchored wait_until)  │
-  │  • Dispatches on max_batch_size OR max_wait_us deadline             │
-  │  • Graceful shutdown(): drains accepted requests before joining     │
-  └───────────────────┬───────────────────────────────┬─────────────────┘
-                      │ Worker 0 (intra_threads=1)    │ Worker K-1 (intra_threads=1)
-                      ▼                               ▼
-           Pre-allocated Batch Buffers       Pre-allocated Batch Buffers
-           (zero hot-path heap allocs)       (zero hot-path heap allocs)
-                      │                               │
-                      ▼                               ▼
-             SignalPreprocessor               SignalPreprocessor
-        (contiguous per-channel z-score) (contiguous per-channel z-score)
-                      │                               │
-                      └──────────────┬────────────────┘
-                                     ▼
-               InferenceEngine (RAII Ort::Session, Zero-Copy View)
-         Inputs: xs [B, 3, T], xv [B, 3, T, 150]  (dynamic B & dynamic T)
-         Outputs: lh [B, 3], lg [B, 4], joint [B, 20] -> decoded Prediction
-                                     │
-                                     ▼
-                std::promise::set_value -> caller std::future::get()
-```
+![tactile-infer Architecture](docs/architecture.svg)
 
 ### Key Engineering Features
 - **Strict Numerical Parity**: C++ `SignalPreprocessor` matches Python reference normalization to `< 1e-6`; end-to-end C++ `InferenceEngine` matches PyTorch reference outputs (`lh`, `lg` max abs diff `< 1e-5`, joint probability max abs diff `< 1e-6`, `100%` class match across `B=1`, `B=16`, and dynamic prefix lengths `T=10/25/50`).
@@ -100,6 +74,7 @@ Designed as a standalone, dependency-light inference service component featuring
 tactile-infer/
 ├── CMakeLists.txt                  # Portable CMake build (ORT auto-discovery, GTest, Sanitizers)
 ├── .github/workflows/ci.yml        # GitHub Actions CI (Release + ASan/UBSan/LSan)
+├── docs/architecture.svg           # High-resolution vector system architecture diagram
 ├── include/tactile/
 │   ├── preprocessor.h              # ChannelStats loader & cache-friendly SignalPreprocessor
 │   ├── inference_engine.h          # RAII InferenceEngine (ONNX Runtime zero-copy wrapper)
