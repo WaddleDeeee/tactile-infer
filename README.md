@@ -4,7 +4,7 @@
 
 High-throughput, low-latency **C++17 / ONNX Runtime** inference engine for dual-modal **FBG (Fiber Bragg Grating) tactile sensing** signals (static stress + high-frequency vibration).
 
-Designed as a standalone, dependency-light inference service component featuring zero-copy ONNX Runtime tensor binding, cache-friendly per-channel preprocessing, and a custom multi-threaded **Dynamic Batching** scheduler with bounded-queue backpressure, reusable per-worker buffers, and graceful shutdown.
+Designed as a standalone, dependency-light inference service component featuring direct ONNX Runtime input-buffer binding, cache-friendly per-channel preprocessing, and a custom multi-threaded **Dynamic Batching** scheduler with bounded-queue backpressure, reusable per-worker batch buffers, and graceful shutdown.
 
 > **Scope & Confidentiality Note**: The unpublished research training codebase, real 1.6 GB sensor dataset, and trained research weights are intentionally excluded from this public repository (`.gitignore`d under `local_assets/`). A sanitized, contract-compatible synthetic stub model (`assets/demo_tactile.onnx`, 12.9 KB) and synthetic waveforms (`assets/demo_golden/`) are included so anyone—and CI—can build and verify the complete C++ pipeline out of the box. All benchmarks reported below were measured via **offline sensor stream replay in memory** rather than live hardware acquisition.
 
@@ -15,9 +15,10 @@ Designed as a standalone, dependency-light inference service component featuring
 ![tactile-infer Architecture](docs/architecture.svg)
 
 ### Key Engineering Features
-- **Strict Numerical Parity**: C++ `SignalPreprocessor` matches Python reference normalization to `< 1e-6`; end-to-end C++ `InferenceEngine` matches PyTorch reference outputs (`lh`, `lg` max abs diff `< 1e-5`, joint probability max abs diff `< 1e-6`, `100%` class match across `B=1`, `B=16`, and dynamic prefix lengths `T=10/25/50`).
+- **Strict Numerical Parity**: C++ `SignalPreprocessor` matches Python reference normalization to `< 1e-6`; end-to-end C++ `InferenceEngine` matches PyTorch reference outputs (`lh`, `lg` max abs diff `< 1e-5`, joint probability max abs diff `< 1e-6`, `100%` reference-class consistency across `B=1`, `B=16`, and dynamic prefix lengths `T=10/25/50`).
 - **RAII & Safe Resource Ownership**: `InferenceEngine` and `BatchInferenceServer` are non-copyable and deterministically release ONNX Runtime sessions and join worker threads on destruction.
-- **Dynamic Batching with Backpressure**: Producers receive `std::future<InferResult>` immediately without blocking on model execution; overflow fails fast with `SubmitStatus::kQueueFull` to prevent unbounded memory growth.
+- **Direct Input Binding & Reusable Worker Buffers**: `Ort::Value::CreateTensor<float>` binds directly to contiguous caller buffers without an extra input copy, and each worker thread reuses pre-allocated contiguous batch buffers (`batch_xs`, `batch_xv`) across batches. *(Note: per-request vector submission, `std::promise`/`std::future` shared states, and returned `Prediction` vectors still perform standard heap allocations.)*
+- **Dynamic Batching with Backpressure**: Producers receive `std::future<InferResult>` immediately without blocking on model execution; overflow fails fast with `SubmitStatus::kQueueFull` to prevent unbounded memory growth. Preprocessing and inference execute outside the queue mutex.
 - **Thread Oversubscription Control**: Explicit `SetIntraOpNumThreads(1)` per session prevents internal ORT thread pools from contending with external worker threads under multi-client load.
 - **Sanitizer-Verified**: Passes full GoogleTest suite under **AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer** with zero leaks and zero compiler warnings (`-Wall -Wextra -Wpedantic`).
 
@@ -28,7 +29,8 @@ Designed as a standalone, dependency-light inference service component featuring
 **Test Environment**:
 - **C++ Engine**: Ubuntu 24.04 VM (4 vCPU, Intel Core Ultra 5 338H, 11 GB RAM), `g++ 13.3.0` (`-O3` Release), ONNX Runtime `v1.32.0` CPU SDK.
 - **Python Baseline**: PyTorch `2.15.0+cpu` on the same physical CPU (same end-to-end scope: raw `float32` signal → per-channel z-score normalization → forward pass → `argmax` decode).
-- Every sample in every run is verified against its exact reference class (`Err = 0` across all runs).
+- **Offline Replay & Parity Scope**: All benchmarks below measure **offline in-memory sensor stream replay** (not live hardware acquisition). `Err = 0` denotes **zero classification mismatch against the single-sample reference model output**, not real-world tactile dataset accuracy.
+- **Apples-to-Apples Attribution**: The `6.19×` peak ratio compares the full multi-worker C++ ORT dynamic-batching pipeline (`W=4, B=4`, 32 clients) against single-thread Python PyTorch (`1T, B=1`), combining runtime, multi-core concurrency, and batching gains. Isolated single-thread parity (`1T, B=1`) is `1.94×` (`543.1` vs `280.6 samples/s`), and same-core-budget comparison vs PyTorch `4T` (`305.9 samples/s`) is `5.68×`.
 
 ### 1. Cross-Framework & Dynamic Batching Comparison (`FOH-GRU`, `T = 50`)
 
@@ -77,7 +79,7 @@ tactile-infer/
 ├── docs/architecture.svg           # High-resolution vector system architecture diagram
 ├── include/tactile/
 │   ├── preprocessor.h              # ChannelStats loader & cache-friendly SignalPreprocessor
-│   ├── inference_engine.h          # RAII InferenceEngine (ONNX Runtime zero-copy wrapper)
+│   ├── inference_engine.h          # RAII InferenceEngine (direct ORT input-buffer binding)
 │   └── batch_server.h              # Multi-threaded Dynamic Batching server
 ├── src/
 │   ├── preprocessor.cpp

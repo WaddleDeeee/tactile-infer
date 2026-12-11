@@ -129,7 +129,7 @@ BatchServerStats BatchInferenceServer::stats() const noexcept {
 }
 
 void BatchInferenceServer::worker_loop() {
-    // Pre-allocate reusable contiguous batch buffers once per worker (zero hot-path mallocs).
+    // Pre-allocate reusable contiguous batch buffers once per worker to avoid per-batch MB-scale allocations.
     std::vector<float> batch_xs(config_.max_batch_size * expected_xs_size_);
     std::vector<float> batch_xv(config_.max_batch_size * expected_xv_size_);
     std::vector<PendingRequest> batch;

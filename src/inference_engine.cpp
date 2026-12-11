@@ -93,7 +93,7 @@ std::vector<Prediction> InferenceEngine::predict_batch(const float* norm_xs,
     const std::size_t xs_count = static_cast<std::size_t>(B * C * T);
     const std::size_t xv_count = xs_count * static_cast<std::size_t>(L);
 
-    // Zero-copy view: ORT reads directly from caller-provided contiguous float buffers.
+    // Directly bind ORT input tensors to caller-provided contiguous float buffers (no extra input copy).
     std::array<Ort::Value, 2> input_tensors = {
         Ort::Value::CreateTensor<float>(
             memory_info_, const_cast<float*>(norm_xs), xs_count, xs_shape.data(), xs_shape.size()),
