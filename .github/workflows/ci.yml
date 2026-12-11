@@ -1,0 +1,66 @@
+name: C++ CI (Release & Sanitizers)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  ORT_VERSION: "1.32.0"
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ libgtest-dev curl ca-certificates
+
+      - name: Cache ONNX Runtime C++ SDK
+        id: cache-ort
+        uses: actions/cache@v4
+        with:
+          path: /tmp/onnxruntime-linux-x64-${{ env.ORT_VERSION }}
+          key: ort-linux-x64-${{ env.ORT_VERSION }}
+
+      - name: Download ONNX Runtime C++ SDK
+        if: steps.cache-ort.outputs.cache-hit != 'true'
+        run: |
+          curl -fSL --retry 3 -o /tmp/ort.tgz \
+            "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ORT_VERSION }}/onnxruntime-linux-x64-${{ env.ORT_VERSION }}.tgz"
+          tar -xzf /tmp/ort.tgz -C /tmp
+          rm -f /tmp/ort.tgz
+
+      - name: Configure & Build (Release)
+        run: |
+          cmake -S . -B build_release \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONNXRUNTIME_ROOT="/tmp/onnxruntime-linux-x64-${{ env.ORT_VERSION }}"
+          cmake --build build_release -j"$(nproc)"
+
+      - name: Run Unit Tests & Smoke Demos (Release)
+        run: |
+          ctest --test-dir build_release --output-on-failure -V
+          ./build_release/tactile_infer_demo
+          ./build_release/tactile_bench --samples 64 --warmup 8
+
+      - name: Configure & Build (Debug + ASan/UBSan)
+        run: |
+          cmake -S . -B build_asan \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DTACTILE_ENABLE_SANITIZERS=ON \
+            -DONNXRUNTIME_ROOT="/tmp/onnxruntime-linux-x64-${{ env.ORT_VERSION }}"
+          cmake --build build_asan -j"$(nproc)"
+
+      - name: Run Unit Tests (ASan + UBSan + LSan)
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          ctest --test-dir build_asan --output-on-failure -V

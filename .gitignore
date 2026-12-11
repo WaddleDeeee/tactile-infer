@@ -1,0 +1,13 @@
+# Build directories
+build/
+build_*/
+cmake-build-*/
+
+# IDE files
+.idea/
+.vscode/
+
+# Confidential research artifacts (real trained .onnx weights & real sensor samples)
+local_assets/
+*.pt
+*.npz
